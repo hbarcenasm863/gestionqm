@@ -1,6 +1,9 @@
 {
+  "id": "/gestionqm/",
   "name": "HBMol",
   "short_name": "HBMol",
+  "lang": "es-CO",
+  "categories": ["education"],
   "description": "Gestión escolar — Química Colegio Rufino José Cuervo IED",
   "start_url": "/gestionqm/",
   "scope": "/gestionqm/",
