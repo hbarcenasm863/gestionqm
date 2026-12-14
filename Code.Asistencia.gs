@@ -24,8 +24,58 @@
 // Usa la MISMA contraseña que Notas.
 const PASSWORD_ATT = PropertiesService.getScriptProperties().getProperty('PASSWORD') || '';
 
-const SPREADSHEET_ID_ATT = '1_unsXdtPoe3_lqXlV3X3U4VbS9os5_hQMhntIumk-CQ';
-function getSS_ATT() { return SpreadsheetApp.openById(SPREADSHEET_ID_ATT); }
+// ═══ LIBRO POR AÑO ESCOLAR ═══
+// Mismo esquema que en Code.Notas.gs: un libro por año calendario, creado
+// automáticamente copiando una plantilla vacía. Los años anteriores no se tocan.
+// Propiedades necesarias (una sola vez):
+//   ATT_LIBRO_2026     → ID del libro actual (el que ya tiene datos)
+//   PLANTILLA_ATT      → ID de un libro vacío con la estructura (opcional;
+//                        si falta se usa el libro de 2026 como base)
+const LIBRO_ATT_2026 = '1_unsXdtPoe3_lqXlV3X3U4VbS9os5_hQMhntIumk-CQ';
+const LIBRO_PREFIJO_ATT = 'ATT_LIBRO_';
+var _libroAttId = null;
+
+function anioActualAtt_() {
+  return Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy');
+}
+
+function libroAttId_() {
+  if (_libroAttId) return _libroAttId;
+  const props = PropertiesService.getScriptProperties();
+  const anio = anioActualAtt_();
+  let id = props.getProperty(LIBRO_PREFIJO_ATT + anio) || (anio === '2026' ? LIBRO_ATT_2026 : null);
+  if (!id) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      id = props.getProperty(LIBRO_PREFIJO_ATT + anio);
+      if (!id) id = crearLibroAnioAtt_(anio);
+    } finally { lock.releaseLock(); }
+  }
+  _libroAttId = id;
+  return id;
+}
+
+function crearLibroAnioAtt_(anio) {
+  const props = PropertiesService.getScriptProperties();
+  const plantillaId = props.getProperty('PLANTILLA_ATT') || LIBRO_ATT_2026;
+  const plantilla = DriveApp.getFileById(plantillaId);
+  const parents = plantilla.getParents();
+  const carpeta = parents.hasNext() ? parents.next() : DriveApp.getRootFolder();
+  const copia = plantilla.makeCopy('AsistenciaQM ' + anio, carpeta);
+  const id = copia.getId();
+  // Salvaguarda: nunca limpiar el libro original ni un libro ya existente.
+  if (id === LIBRO_ATT_2026 || id === plantillaId) throw new Error('Copia inválida');
+  const ss = SpreadsheetApp.openById(id);
+  ss.getSheets().forEach(function (sh) {
+    const last = sh.getLastRow();
+    if (last > 1) sh.getRange(2, 1, last - 1, sh.getLastColumn()).clearContent();
+  });
+  props.setProperty(LIBRO_PREFIJO_ATT + anio, id);
+  return id;
+}
+
+function getSS_ATT() { return SpreadsheetApp.openById(libroAttId_()); }
 
 const SH_ATT_STUDENTS   = 'Estudiantes';  // Curso | ID | Nombre | Activo
 const SH_ATT_ATTENDANCE = 'Asistencia';   // Curso | Fecha | EstudianteID | Estado

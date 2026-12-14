@@ -24,8 +24,63 @@
 // error 'auth' (nunca se acepta una contraseña vacía).
 const PASSWORD = PropertiesService.getScriptProperties().getProperty('PASSWORD') || '';
 
-const SPREADSHEET_ID_NOTAS = '1FzUF-Rnu_6RB3exJXbtTS3QHyMGz-59vhomP3EXSyGE';
-function getSS() { return SpreadsheetApp.openById(SPREADSHEET_ID_NOTAS); }
+// ═══ LIBRO POR AÑO ESCOLAR ═══
+// Cada año calendario (el año escolar empieza en enero) tiene su propio Sheet.
+// Los libros de años anteriores nunca se abren para escribir ni se modifican.
+// El libro del año en curso se guarda en Propiedades del script con la clave
+// NOTAS_LIBRO_<año>. Si no existe, se crea copiando la plantilla: mismas hojas
+// y encabezados, sin estudiantes, notas, asistencia ni registros de Log.
+// Propiedades necesarias (una sola vez):
+//   NOTAS_LIBRO_2026   → ID del libro actual (el que ya tiene datos)
+//   PLANTILLA_NOTAS    → ID de un libro vacío con la estructura (opcional;
+//                        si falta se usa el libro de 2026 como base)
+const LIBRO_NOTAS_2026 = '1FzUF-Rnu_6RB3exJXbtTS3QHyMGz-59vhomP3EXSyGE';
+const LIBRO_PREFIJO_NOTAS = 'NOTAS_LIBRO_';
+const HOJAS_CONSERVAR_NOTAS = ['Config'];  // la copia conserva la lista de cursos
+var _libroNotasId = null;
+
+function anioActual_() {
+  return Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy');
+}
+
+function libroNotasId_() {
+  if (_libroNotasId) return _libroNotasId;
+  const props = PropertiesService.getScriptProperties();
+  const anio = anioActual_();
+  let id = props.getProperty(LIBRO_PREFIJO_NOTAS + anio) || (anio === '2026' ? LIBRO_NOTAS_2026 : null);
+  if (!id) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      id = props.getProperty(LIBRO_PREFIJO_NOTAS + anio);
+      if (!id) id = crearLibroAnio_(anio);
+    } finally { lock.releaseLock(); }
+  }
+  _libroNotasId = id;
+  return id;
+}
+
+function crearLibroAnio_(anio) {
+  const props = PropertiesService.getScriptProperties();
+  const plantillaId = props.getProperty('PLANTILLA_NOTAS') || LIBRO_NOTAS_2026;
+  const plantilla = DriveApp.getFileById(plantillaId);
+  const parents = plantilla.getParents();
+  const carpeta = parents.hasNext() ? parents.next() : DriveApp.getRootFolder();
+  const copia = plantilla.makeCopy('NotasQM ' + anio, carpeta);
+  const id = copia.getId();
+  // Salvaguarda: nunca limpiar el libro original ni un libro ya existente.
+  if (id === LIBRO_NOTAS_2026 || id === plantillaId) throw new Error('Copia inválida');
+  const ss = SpreadsheetApp.openById(id);
+  ss.getSheets().forEach(function (sh) {
+    if (HOJAS_CONSERVAR_NOTAS.indexOf(sh.getName()) !== -1) return;
+    const last = sh.getLastRow();
+    if (last > 1) sh.getRange(2, 1, last - 1, sh.getLastColumn()).clearContent();
+  });
+  props.setProperty(LIBRO_PREFIJO_NOTAS + anio, id);
+  return id;
+}
+
+function getSS() { return SpreadsheetApp.openById(libroNotasId_()); }
 
 // Semilla usada solo por setup() la primera vez que se crea la hoja Config.
 // Después de la primera ejecución, la lista real de cursos vive en la hoja
