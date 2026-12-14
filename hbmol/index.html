@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>HBMOL — Colegio Rufino José Cuervo IED</title>
+<title>HBMOL — HBMol</title>
 <!-- NOTA DE DESPLIEGUE: copia manifest.json, sw.js y hbmol.png (de la raíz
      del repo) dentro de esta carpeta hbmol/ antes de publicar como PWA
      independiente. Ver hbmol/README.md. -->
@@ -220,7 +220,7 @@ table.simple-tbl input[type=number] { width:56px; border:1px solid var(--bord); 
   <div class="login-card">
     <div class="login-emblem"><img src="hbmol.png" alt="HBMOL" onerror="this.parentElement.textContent='⚗️'"></div>
     <div class="login-title">HBMOL</div>
-    <div class="login-subtitle">Gestión académica · Ciencias Naturales — Química<br>Colegio Rufino José Cuervo IED</div>
+    <div class="login-subtitle">Gestión académica · Ciencias Naturales — Química<br>HBMol</div>
     <label class="login-label">Contraseña docente</label>
     <input type="password" id="pwdInput" class="login-input" placeholder="••••••" onkeydown="if(event.key==='Enter')doLogin()">
     <div class="login-err" id="loginErr"></div>
@@ -248,7 +248,7 @@ table.simple-tbl input[type=number] { width:56px; border:1px solid var(--bord); 
   <div class="sidebar">
     <div class="sb-brand">
       <img src="hbmol.png" onerror="this.style.display='none'">
-      <div><div class="sb-brand-txt">HBMOL</div><div class="sb-brand-sub">Rufino José Cuervo IED</div></div>
+      <div><div class="sb-brand-txt">HBMOL</div><div class="sb-brand-sub">HBMol</div></div>
     </div>
     <div class="sb-courses" id="sbCourses"><div class="spin-wrap"><div class="spin"></div>Cargando cursos…</div></div>
     <div class="sb-foot">
@@ -639,7 +639,7 @@ function infRenderIndividual() {
   out.innerHTML = '<div class="inf-toolbar"><button class="btn btn-navy" onclick="window.print()">🖨 Imprimir</button></div>' +
     '<div class="inf-hoja">' +
     '<div class="inf-cab"><img src="hbmol.png" onerror="this.style.display=\'none\'">' +
-    '<div><div class="inf-cab-tit">Informe académico individual</div><div class="inf-cab-sub">HBMOL · Colegio Rufino José Cuervo IED · Ciencias Naturales — Química</div></div>' +
+    '<div><div class="inf-cab-tit">Informe académico individual</div><div class="inf-cab-sub">HBMOL · HBMol · Ciencias Naturales — Química</div></div>' +
     '<div class="inf-badge" style="background:' + nivel.color + '"><div class="inf-badge-n">' + (def!=null?def.toFixed(1):'—') + '</div><div class="inf-badge-l">Definitiva</div></div></div>' +
     '<div class="inf-ficha"><div class="inf-fi"><div class="inf-fi-l">Estudiante</div><div class="inf-fi-v">' + student.name + '</div></div>' +
     '<div class="inf-fi"><div class="inf-fi-l">Curso</div><div class="inf-fi-v">' + activeCourse + '</div></div>' +
@@ -647,7 +647,7 @@ function infRenderIndividual() {
     '<div class="inf-fi"><div class="inf-fi-l">Desempeño</div><div class="inf-fi-v" style="color:' + nivel.color + '">' + nivel.label + '</div></div></div>' +
     '<div class="inf-sec">Actividades de clase (' + data.weights.actividades + '%)</div>' +
     '<table class="inf-tbl"><thead><tr><th>#</th><th>Actividad</th><th>Nota</th></tr></thead><tbody>' + (actRows || '<tr><td colspan=3><i>Sin actividades</i></td></tr>') + '</tbody></table>' +
-    '<div class="inf-pie">Generado con HBMOL · Colegio Rufino José Cuervo IED · Ciencias Naturales — Química · Documento de uso interno.</div>' +
+    '<div class="inf-pie">Generado con HBMOL · HBMol · Ciencias Naturales — Química · Documento de uso interno.</div>' +
     '</div>';
 }
 
@@ -683,7 +683,7 @@ async function infShowGrupo() {
     '<div class="inf-sec">Ranking del curso</div>' +
     '<table class="inf-tbl"><thead><tr><th>#</th><th>Estudiante</th><th>Definitiva</th><th>Desempeño</th></tr></thead><tbody>' + rankRows + '</tbody></table>' +
     '<div class="inf-analisis">' + infAnalisisGrupo(promCurso, niveles, defs.length) + '</div>' +
-    '<div class="inf-pie">Generado con HBMOL · Colegio Rufino José Cuervo IED · Ciencias Naturales — Química · Documento de uso interno.</div>' +
+    '<div class="inf-pie">Generado con HBMOL · HBMol · Ciencias Naturales — Química · Documento de uso interno.</div>' +
     '</div>';
 }
 function infAnalisisGrupo(prom, niveles, total) {

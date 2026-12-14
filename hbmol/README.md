@@ -1,6 +1,6 @@
 # HBMOL — Instalación y despliegue
 
-HBMOL es el sucesor de **GestiónQM**, para la gestión de notas y asistencia de Harvey Barcenas Morales (Ciencias Naturales — Química, Colegio Rufino José Cuervo IED). Sigue usando **Google Sheets + Google Apps Script** (sin servidor propio), pero corrige varias debilidades de GestiónQM y agrega funciones nuevas. Ver el análisis completo en [`ANALISIS_Y_DISEÑO.md`](./ANALISIS_Y_DISEÑO.md).
+HBMOL es el sucesor de **GestiónQM**, para la gestión de notas y asistencia de Harvey Barcenas Morales (Ciencias Naturales — Química, HBMol). Sigue usando **Google Sheets + Google Apps Script** (sin servidor propio), pero corrige varias debilidades de GestiónQM y agrega funciones nuevas. Ver el análisis completo en [`ANALISIS_Y_DISEÑO.md`](./ANALISIS_Y_DISEÑO.md).
 
 Esta carpeta (`hbmol/`) es **independiente** del resto del repositorio (`index.html`, `Code.gs`, `sw.js`, `manifest.json` en la raíz siguen siendo GestiónQM, sin tocar). Todo lo nuevo vive aquí.
 

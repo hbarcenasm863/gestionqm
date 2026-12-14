@@ -48,7 +48,7 @@ function _getCursosActivos(ss) {
 
 // 'NE' (No Entregó) cuenta como 0 en cualquier suma ponderada — ver nota en
 // consultarEstudiante(). Mismo helper que gnum() en Code.Notas.gs/index.html.
-// Las notas van a un decimal SIN aproximar (decisión del colegio): 2.96 → 2.9.
+// Las notas van a un decimal SIN aproximar (decisión del docente): 2.96 → 2.9.
 // El +1e-7 evita que errores de coma flotante (8.9999999/3) bajen una décima.
 function notaUnDecimalC_(x) { return Math.floor(x * 10 + 1e-7) / 10; }
 
@@ -427,7 +427,7 @@ tbody tr:hover td{background:#f7faf9}
   <div class="header-icon">⚗️</div>
   <div>
     <div class="header-title">Laboratorio de Harvey · Química</div>
-    <div class="header-sub">Colegio Rufino José Cuervo IED · Bogotá</div>
+    <div class="header-sub">HBMol</div>
   </div>
 </div>
 

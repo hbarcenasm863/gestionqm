@@ -1,6 +1,6 @@
 # HBMOL — Análisis experto y diseño de plataforma
 
-Documento de arquitectura para la transición de **GestiónQM** a **HBMOL**, la plataforma personal de gestión académica de Harvey Barcenas Morales (Ciencias Naturales — Química, Colegio Rufino José Cuervo IED, Bogotá). Escrito desde la perspectiva de un consultor EdTech que ha trabajado con plataformas ligeras "serverless" sobre Google Workspace para docentes individuales (sin equipo de TI, sin presupuesto de licencias, uso 100% personal).
+Documento de arquitectura para la transición de **GestiónQM** a **HBMOL**, la plataforma personal de gestión académica de Harvey Barcenas Morales (Ciencias Naturales — Química, HBMol, Bogotá). Escrito desde la perspectiva de un consultor EdTech que ha trabajado con plataformas ligeras "serverless" sobre Google Workspace para docentes individuales (sin equipo de TI, sin presupuesto de licencias, uso 100% personal).
 
 Premisas que no se cuestionan porque son requisitos explícitos del usuario:
 - Sigue siendo Google Sheets + Google Apps Script (sin servidor propio, sin base de datos real).

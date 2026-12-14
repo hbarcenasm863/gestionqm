@@ -10,7 +10,7 @@ const ASSETS = [
 ];
 
 // Tiempo máximo que se espera a la red antes de usar el caché como
-// respaldo. Suficiente para wifi lenta de colegio, pero no tanto como
+// respaldo. Suficiente para wifi lenta, pero no tanto como
 // para que la app se sienta congelada si no hay internet.
 const NETWORK_TIMEOUT_MS = 3000;
 

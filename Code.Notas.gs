@@ -214,7 +214,7 @@ function validGrade(v) {
 // Convierte un valor de nota (número o 'NE') al número que debe entrar a una
 // suma ponderada. 'NE' cuenta como 0, igual que decidió el docente para esta
 // versión — no se excluye del promedio, se penaliza como una entrega en 0.
-// Las notas van a un decimal SIN aproximar (decisión del colegio): 2.96 → 2.9.
+// Las notas van a un decimal SIN aproximar (decisión del docente): 2.96 → 2.9.
 // El +1e-7 evita que errores de coma flotante (8.9999999/3) bajen una décima.
 function notaUnDecimal_(x) { return Math.floor(x * 10 + 1e-7) / 10; }
 
