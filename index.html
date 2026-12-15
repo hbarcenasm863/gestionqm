@@ -465,6 +465,9 @@ body {
 .inf-tend-nm { font-size: .6rem; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 56px; }
 .inf-analisis { background: #f8fafc; border-left: 4px solid #1a2e5a; border-radius: 0 8px 8px 0; padding: 10px 14px; font-size: .78rem; line-height: 1.7; color: var(--text-main); margin-bottom: 12px; }
 .inf-obs-box { border: 1.5px solid var(--bord); border-radius: 8px; padding: 10px 14px; min-height: 60px; font-size: .78rem; color: var(--muted); font-style: italic; margin-bottom: 16px; line-height: 1.7; }
+/* Observaciones con renglones para escribir a mano (en pantalla y al imprimir) */
+.inf-obs-lineas { min-height: 96px; font-style: normal; color: var(--text-main); background: repeating-linear-gradient(to bottom, transparent 0, transparent 23px, #cbd5e1 23px, #cbd5e1 24px); background-position: 0 34px; }
+.inf-obs-txt { font-size: .78rem; line-height: 1.5; margin-bottom: 4px; white-space: pre-wrap; }
 .inf-firma { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--bord); }
 .inf-firma-item { text-align: center; }
 .inf-firma-linea { border-top: 1.5px solid var(--text-main); margin: 0 16px 4px; }
@@ -1354,6 +1357,7 @@ textarea.minput { resize: vertical; min-height: 90px; line-height: 1.55; }
   body.printing-informe .inf-asist-item { padding: 4px 6px !important; }
   body.printing-informe .inf-analisis { padding: 6px 9px !important; font-size: .7rem !important; line-height: 1.45 !important; margin-bottom: 5px !important; }
   body.printing-informe .inf-obs-box { min-height: 24px !important; padding: 4px 9px !important; font-size: .7rem !important; margin-bottom: 5px !important; }
+  body.printing-informe .inf-obs-lineas { min-height: 84px !important; padding: 4px 9px !important; }
   body.printing-informe .inf-firma-nm { margin-bottom: 12px !important; font-size: .68rem !important; }
   body.printing-informe .inf-firma { margin-top: 8px !important; padding-top: 6px !important; }
   body.printing-informe .inf-nivel { margin-bottom: 5px !important; padding: 2px 9px !important; font-size: .72rem !important; }
@@ -4975,7 +4979,7 @@ function infRenderSelector() {
     '<div class="inf-group-title">Curso ' + activeCourse + '</div>' +
     '<div class="inf-group-btns">' +
     '<button class="btn-inf-sec" onclick="infGenerarGrupo()">📊 Informe de grupo</button>' +
-    '<button class="btn-inf-sec" onclick="infBoletinesMasivos()">📦 Boletines PDF</button>' +
+    '<button class="btn-inf-sec" onclick="infBoletinesOpciones()">📦 Boletines PDF</button>' +
     '<button class="btn-inf-sec rep" onclick="infSustentacion()">🎓 Sustentación final</button>' +
     '<button class="btn-inf-sec" onclick="infStickers()">🏷 Stickers para el cuaderno</button>' +
     '</div></div>' +
@@ -5324,7 +5328,7 @@ function infRenderInforme(d) {
 
     // 4. Observaciones
     '<div class="inf-sec">4. Observaciones del docente</div>' +
-    '<div class="inf-obs-box">' + (d.obs ? infEsc(d.obs) : 'Sin observaciones registradas.') + '</div>' +
+    '<div class="inf-obs-box inf-obs-lineas">' + (d.obs ? '<div class="inf-obs-txt">' + infEsc(d.obs) + '</div>' : '') + '</div>' +
 
     // Compromisos para el siguiente periodo
     infCompromisos(d, actsValidas, nivel, d.period) +
@@ -7159,8 +7163,33 @@ function ensureLib(src) {
   return _libLoading[src];
 }
 
-async function infBoletinesMasivos() {
-  var period = parseInt(document.getElementById('inf-per').value);
+// Formulario previo al lote: periodo, observaciones generales y espacio para escribir.
+function infBoletinesOpciones() {
+  var perOpts = [1,2,3].map(function(p){
+    return '<option value="' + p + '">Periodo ' + p + '</option>';
+  }).join('');
+  document.getElementById('mainArea').innerHTML =
+    '<div class="inf-sel-wrap">' +
+    '<div class="page-head" style="margin-bottom:20px">' +
+    '<div><div class="course-label">Curso ' + activeCourse + '</div>' +
+    '<div class="course-meta">Boletines PDF del curso (un archivo por estudiante, en un .zip)</div></div></div>' +
+    '<div class="inf-group">' +
+    '<div class="inf-sel-grid">' +
+    '<div><label class="inf-lbl">Periodo</label>' +
+    '<select class="inf-select" id="bol-per">' + perOpts + '</select></div>' +
+    '</div>' +
+    '<div class="inf-sel-full"><label class="inf-lbl">Observaciones generales (opcional, se imprimen en todos los boletines)</label>' +
+    '<textarea class="inf-input" id="bol-obs" rows="3" placeholder="Ej: Recordar entregar el informe de laboratorio pendiente."></textarea></div>' +
+    '<div class="per-help">Cada boletín deja renglones en «Observaciones del docente» para escribir a mano después de imprimir.</div>' +
+    '<button class="btn-inf" onclick="infBoletinesMasivos(parseInt(document.getElementById(\'bol-per\').value), document.getElementById(\'bol-obs\').value.trim())">📦 Generar boletines</button>' +
+    '<button class="inf-link-btn" onclick="infRenderSelector()">← Volver</button>' +
+    '</div></div>';
+  var sel = document.getElementById('inf-per');
+  if (sel) document.getElementById('bol-per').value = sel.value;
+}
+
+async function infBoletinesMasivos(periodo, obsGeneral) {
+  var period = periodo || parseInt(document.getElementById('inf-per').value);
   var course = activeCourse;
 
   document.getElementById('mainArea').innerHTML =
@@ -7192,7 +7221,7 @@ async function infBoletinesMasivos() {
     document.getElementById('mainArea').innerHTML =
       '<div class="spin-wrap"><div class="spin"></div>Generando boletín ' + (i+1) + ' de ' + sorted.length + ' — ' + infEsc(s.name) + '…</div>';
 
-    var data = await infBuildInformeData(s.id, period, '');
+    var data = await infBuildInformeData(s.id, period, obsGeneral || '');
     if (!data) continue;
     infRenderInforme(data);
     var hoja = document.querySelector('.inf-hoja');
