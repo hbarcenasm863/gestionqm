@@ -6713,11 +6713,13 @@ function infRenderFinalCurso(course, rows) {
   var nivelados = rows.filter(function(r){ return r.nivelados > 0; }).length;
   var nivelP = infNivel(promedio);
 
+  // Cada periodo en dos casillas: la nota real (calculada) y la nivelada
+  // (nivelación, marcada N, o el 3.0 del parágrafo 1 del Art. 28.5, marcado *).
   function celda(x) {
-    if (x.efectiva === null) return '<td style="text-align:center;color:#94a3b8">—</td>';
-    if (x.niv !== null) return '<td style="text-align:center;white-space:nowrap" title="Nivelado">' +
-      '<span style="font-size:.68rem;color:#64748b;text-decoration:line-through">' + (x.calc !== null ? x.calc.toFixed(1) : '—') + '</span> ' + infChipNota(x.efectiva) + '<sup style="color:#7c3aed;font-weight:800">N</sup>' + (x.ajuste ? '<sup style="color:#1e40af;font-weight:800">*</sup>' : '') + '</td>';
-    return '<td style="text-align:center">' + infChipNota(x.efectiva) + (x.ajuste ? '<sup style="color:#1e40af;font-weight:800">*</sup>' : '') + '</td>';
+    var real = x.calc === null ? '<span style="color:#94a3b8">—</span>' : infChipNota(x.calc);
+    var niv = x.ajuste ? infChipNota(3.0) + '<sup style="color:#1e40af;font-weight:800">*</sup>'
+      : x.niv !== null ? infChipNota(x.niv) + '<sup style="color:#7c3aed;font-weight:800">N</sup>' : '';
+    return '<td style="text-align:center">' + real + '</td><td style="text-align:center;background:#faf5ff">' + niv + '</td>';
   }
   var cuerpo = rows.map(function(r, i){
     var malo = (r.final !== null && r.final < 3.0);
@@ -6773,10 +6775,11 @@ function infRenderFinalCurso(course, rows) {
     '<div class="inf-sec">2. Distribución por desempeño final</div>' +
     '<table class="inf-tbl"><thead><tr><th>Nivel</th><th style="text-align:center">Estudiantes</th><th style="text-align:center">%</th></tr></thead><tbody>' + nivRows + '</tbody></table>' +
     '<div class="inf-sec">3. Resultados por estudiante</div>' +
-    '<table class="inf-tbl"><thead><tr><th>#</th><th>Estudiante</th>' + PERIODS.map(function(p){ return '<th style="text-align:center">P' + p + '</th>'; }).join('') +
-    '<th style="text-align:center">Final</th><th style="text-align:center" title="Asistencias">Asis.</th><th style="text-align:center" title="Inasistencias">Inas.</th><th style="text-align:center" title="Retardos">Ret.</th><th style="text-align:center" title="Evasiones">Eva.</th><th style="text-align:center">Resultado</th></tr></thead>' +
+    '<table class="inf-tbl"><thead><tr><th rowspan="2">#</th><th rowspan="2">Estudiante</th>' + PERIODS.map(function(p){ return '<th colspan="2" style="text-align:center">P' + p + '</th>'; }).join('') +
+    '<th rowspan="2" style="text-align:center">Final</th><th rowspan="2" style="text-align:center" title="Asistencias">Asis.</th><th rowspan="2" style="text-align:center" title="Inasistencias">Inas.</th><th rowspan="2" style="text-align:center" title="Retardos">Ret.</th><th rowspan="2" style="text-align:center" title="Evasiones">Eva.</th><th rowspan="2" style="text-align:center">Resultado</th></tr>' +
+    '<tr>' + PERIODS.map(function(){ return '<th style="text-align:center;font-size:.6rem">Real</th><th style="text-align:center;font-size:.6rem">Nivelada</th>'; }).join('') + '</tr></thead>' +
     '<tbody>' + cuerpo + '</tbody></table>' +
-    '<div style="font-size:.68rem;color:var(--muted);margin-bottom:6px"><sup style="color:#7c3aed;font-weight:800">N</sup> = periodo nivelado: se muestra tachada la nota original y al lado la de nivelación, que es la que cuenta. <sup style="color:#1e40af;font-weight:800">*</sup> = sube a 3.0 por el parágrafo 1 del Art. 28.5. Final = promedio de los periodos con notas, igual que en Acumulado. Asis./Inas./Ret./Eva. = asistencias, inasistencias, retardos y evasiones del año.</div>' +
+    '<div style="font-size:.68rem;color:var(--muted);margin-bottom:6px">Real = nota calculada del periodo. Nivelada: <sup style="color:#7c3aed;font-weight:800">N</sup> = nota de la nivelación, que es la que cuenta. <sup style="color:#1e40af;font-weight:800">*</sup> = sube a 3.0 por el parágrafo 1 del Art. 28.5. Final = promedio de los periodos con notas, igual que en Acumulado. Asis./Inas./Ret./Eva. = asistencias, inasistencias, retardos y evasiones del año.</div>' +
     '<div class="inf-sec">4. Observaciones</div>' +
     '<div class="inf-obs-box">Espacio para observaciones de la comisión de evaluación y promoción.</div>' +
     '<div class="inf-firma">' +
