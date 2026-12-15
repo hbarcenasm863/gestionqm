@@ -24,8 +24,110 @@
 // error 'auth' (nunca se acepta una contraseña vacía).
 const PASSWORD = PropertiesService.getScriptProperties().getProperty('PASSWORD') || '';
 
-const SPREADSHEET_ID_NOTAS = '1FzUF-Rnu_6RB3exJXbtTS3QHyMGz-59vhomP3EXSyGE';
-function getSS() { return SpreadsheetApp.openById(SPREADSHEET_ID_NOTAS); }
+// ════════════════════════════════════════════════════════════════
+// LIBRO DEL AÑO — un solo Google Sheets por año con notas y asistencia
+// (igual en Code.Notas.gs, Code.Asistencia.gs y Code.Consulta.gs)
+//
+// · Hasta 2026 se usan los dos archivos de siempre (Notas y Asistencia).
+// · Desde 2027, cada año tiene un solo archivo «GestiónQM <año>», en la misma
+//   carpeta de Drive que el archivo de Notas. Lo crea el primer uso del año
+//   (Notas o Asistencia) con todas sus hojas; copia los cursos y colores del
+//   año anterior y empieza sin estudiantes. Los años anteriores no se tocan.
+// · Los tres proyectos encuentran el archivo por su nombre y guardan su ID en
+//   sus Propiedades del script (LIBRO_<año>).
+// · Propiedad opcional ANIO_ACTIVO (p. ej. 2026): obliga a seguir usando ese
+//   año, por ejemplo para cerrar notas en enero. Debe ponerse en los tres
+//   proyectos.
+// ════════════════════════════════════════════════════════════════
+const PRIMER_ANIO_LIBRO_UNICO = 2027;
+const ID_NOTAS_HASTA_2026 = '1FzUF-Rnu_6RB3exJXbtTS3QHyMGz-59vhomP3EXSyGE';
+const ID_ASISTENCIA_HASTA_2026 = '1_unsXdtPoe3_lqXlV3X3U4VbS9os5_hQMhntIumk-CQ';
+const PREFIJO_NOMBRE_LIBRO = 'GestiónQM ';
+
+const HOJAS_LIBRO_ANUAL = {
+  // Notas
+  'Estudiantes': ['Curso','ID','Nombre','Código','Activo'],
+  'Notas':       ['Curso','Periodo','Componente','ItemID','EstudianteID','Nota'],
+  'Especiales':  ['Curso','Periodo','ID','Nombre','Peso','PesoAct','PesoFinal'],
+  'Config':      ['Curso','PeriodoActivo','Color','Activo'],
+  'Pesos':       ['Curso','Periodo','PesoAct','PesoAuto','PesoCoeval','PesoFinal'],
+  'Log':         ['Fecha','Accion','Curso','Detalle'],
+  // Asistencia (con su propia lista, como hasta ahora)
+  'Asist_Estudiantes': ['Curso','ID','Nombre','Activo'],
+  'Asistencia':        ['Curso','Fecha','EstudianteID','Estado'],
+  'Asist_Log':         ['Fecha','Accion','Curso','Detalle']
+};
+
+function anioLibro_() {
+  const forzado = Number(PropertiesService.getScriptProperties().getProperty('ANIO_ACTIVO') || 0);
+  return forzado || Number(Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy'));
+}
+function usaLibroUnico_() { return anioLibro_() >= PRIMER_ANIO_LIBRO_UNICO; }
+
+// ID del archivo del año. crear=false (Consulta) devuelve null si aún no existe.
+var _idLibroAnio = {};
+function idLibroAnio_(anio, crear) {
+  if (_idLibroAnio[anio]) return _idLibroAnio[anio];
+  const props = PropertiesService.getScriptProperties();
+  let id = props.getProperty('LIBRO_' + anio) || buscarLibroAnio_(anio);
+  if (!id && crear) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try { id = buscarLibroAnio_(anio) || crearLibroAnio_(anio); }
+    finally { lock.releaseLock(); }
+  }
+  if (id) { props.setProperty('LIBRO_' + anio, id); _idLibroAnio[anio] = id; }
+  return id || null;
+}
+
+// Busca «GestiónQM <año>» en Drive. Si hubiera dos (Notas y Asistencia
+// crearon a la vez), se usa siempre el más antiguo.
+function buscarLibroAnio_(anio) {
+  const it = DriveApp.getFilesByName(PREFIJO_NOMBRE_LIBRO + anio);
+  let mejor = null;
+  while (it.hasNext()) {
+    const f = it.next();
+    if (f.isTrashed && f.isTrashed()) continue;
+    if (!mejor || f.getDateCreated() < mejor.getDateCreated()) mejor = f;
+  }
+  return mejor ? mejor.getId() : null;
+}
+
+function crearLibroAnio_(anio) {
+  const ss = SpreadsheetApp.create(PREFIJO_NOMBRE_LIBRO + anio);
+  // Misma carpeta que el archivo de Notas de siempre
+  try {
+    const padres = DriveApp.getFileById(ID_NOTAS_HASTA_2026).getParents();
+    if (padres.hasNext()) DriveApp.getFileById(ss.getId()).moveTo(padres.next());
+  } catch (e) { /* queda en Mi unidad */ }
+  Object.keys(HOJAS_LIBRO_ANUAL).forEach(function (nombre) {
+    const enc = HOJAS_LIBRO_ANUAL[nombre];
+    const sh = ss.insertSheet(nombre);
+    sh.getRange(1, 1, 1, enc.length).setValues([enc]).setFontWeight('bold').setBackground('#0f2027').setFontColor('white');
+    sh.setFrozenRows(1);
+  });
+  ss.getSheets().forEach(function (sh) { if (!HOJAS_LIBRO_ANUAL[sh.getName()]) ss.deleteSheet(sh); });
+  // Cursos y colores del año anterior (todos vuelven al periodo 1)
+  try {
+    const idPrevio = (anio - 1) >= PRIMER_ANIO_LIBRO_UNICO ? buscarLibroAnio_(anio - 1) : ID_NOTAS_HASTA_2026;
+    const cfgPrevia = idPrevio ? SpreadsheetApp.openById(idPrevio).getSheetByName('Config') : null;
+    if (cfgPrevia && cfgPrevia.getLastRow() > 1) {
+      const filas = cfgPrevia.getRange(2, 1, cfgPrevia.getLastRow() - 1, 4).getValues()
+        .filter(function (r) { return String(r[0]).trim() !== ''; })
+        .map(function (r) { return [String(r[0]).trim(), 1, r[2] || '#1a3d6b', r[3] !== false]; });
+      if (filas.length) ss.getSheetByName('Config').getRange(2, 1, filas.length, 4).setValues(filas);
+    }
+  } catch (e) { /* sin cursos copiados: se crean en la app */ }
+  ss.getSheetByName('Log').appendRow([new Date(), 'libro_creado', '', 'Libro del año ' + anio]);
+  return ss.getId();
+}
+
+var _ssNotas = null;
+function getSS() {
+  if (_ssNotas) return _ssNotas;
+  _ssNotas = SpreadsheetApp.openById(usaLibroUnico_() ? idLibroAnio_(anioLibro_(), true) : ID_NOTAS_HASTA_2026);
+  return _ssNotas;
+}
 
 // Semilla usada solo por setup() la primera vez que se crea la hoja Config.
 // Después de la primera ejecución, la lista real de cursos vive en la hoja
