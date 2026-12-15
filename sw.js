@@ -1,4 +1,4 @@
-const CACHE = 'hbmol-v22';
+const CACHE = 'hbmol-v23';
 const ASSETS = [
   '/gestionqm/',
   '/gestionqm/index.html',
