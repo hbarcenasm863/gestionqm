@@ -2804,34 +2804,72 @@ async function apiGrdPost(body, timeoutMs, noQueue) {
 /* ═══════════════════════════════════════════
    FECHAS DE LOS PERIODOS ACADÉMICOS
    Los informes, boletines e informe de grupo cuentan solo la asistencia
-   tomada entre estas fechas. Se guardan en el Apps Script de Notas para
-   que sean las mismas en todos los equipos; si ese script aún no tiene
-   las acciones getPeriodDates/savePeriodDates, se usan las de este equipo
-   (localStorage) o las de abajo. Un periodo sin fechas cuenta toda la
-   asistencia, como antes.
+   tomada dentro de cada periodo. Las fechas se guardan en el Apps Script de
+   Notas (las mismas en todos los equipos; desde 2027, una por año).
+   Las dos fechas son opcionales:
+   · El inicio que falta es el día siguiente al fin del periodo anterior
+     (o el 1 de enero en el periodo 1).
+   · El fin que falta es la víspera del inicio del siguiente.
+   · El primer periodo sin fin, si después no hay más fechas, está «en
+     curso»: cuenta hasta hoy. Con el botón «Fin de periodo» se le pone
+     el fin con la fecha de hoy y el siguiente empieza mañana.
+   · Un periodo al que no se le puede calcular el rango cuenta toda la
+     asistencia, como antes.
 ═══════════════════════════════════════════ */
-var PERIOD_DATES_DEFAULT = { 3: { from: '2026-08-10', to: '2026-11-05' } };
-var PERIOD_DATES = periodDatesFromLocal() || JSON.parse(JSON.stringify(PERIOD_DATES_DEFAULT));
+var PERIOD_DATES = periodDatesFromLocal() || {};
 var PERIOD_DATES_SERVER = false; // true si el Apps Script ya las guarda
 
 function periodDatesFromLocal() {
-  try { var v = JSON.parse(localStorage.getItem('gqm_period_dates') || 'null'); return v && typeof v === 'object' ? v : null; }
-  catch (e) { return null; }
+  try {
+    var v = JSON.parse(localStorage.getItem('gqm_period_dates') || 'null');
+    if (!v || typeof v !== 'object') return null;
+    // Solo sirven las del año en curso (las de años anteriores se ignoran)
+    var anio = String(new Date().getFullYear());
+    var ok = Object.keys(v).every(function(p){
+      var r = v[p] || {};
+      return (!r.from || r.from.slice(0,4) === anio) && (!r.to || r.to.slice(0,4) === anio);
+    });
+    return ok ? v : null;
+  } catch (e) { return null; }
 }
 async function loadPeriodDates() {
   var res = await apiGrd({ action: 'getPeriodDates' });
-  if (res && !res.error && typeof res === 'object') {
+  if (res && !res.error && typeof res === 'object' && !Array.isArray(res)) {
     PERIOD_DATES_SERVER = true;
-    // Si el servidor aún no tiene ninguna, se conservan las de este equipo
-    if (Object.keys(res).length) {
-      PERIOD_DATES = res;
-      try { localStorage.setItem('gqm_period_dates', JSON.stringify(res)); } catch (e) {}
-    }
+    PERIOD_DATES = res;
+    try { localStorage.setItem('gqm_period_dates', JSON.stringify(res)); } catch (e) {}
   }
 }
+function isoHoy() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function isoSumarDias(iso, n) {
+  var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n);
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+// Rango efectivo de cada periodo: { 1: {from, to, enCurso, fromAuto, toAuto}, … } o null
+function periodRangesEfectivos(fechas) {
+  fechas = fechas || PERIOD_DATES || {};
+  var hoy = isoHoy(), anio = null;
+  PERIODS.forEach(function(p){ var r = fechas[p] || {}; anio = anio || (r.from || r.to || '').slice(0,4) || null; });
+  anio = anio || String(new Date().getFullYear());
+  var out = {}, finAnterior = null, hayEnCurso = false;
+  PERIODS.forEach(function(p, i){
+    var r = fechas[p] || {};
+    var siguiente = fechas[PERIODS[i+1]] || {};
+    var despues = PERIODS.slice(i+1).some(function(q){ var x = fechas[q] || {}; return x.from || x.to; });
+    var from = r.from || (i === 0 ? anio + '-01-01' : (finAnterior ? isoSumarDias(finAnterior, 1) : null));
+    var to = r.to || (siguiente.from ? isoSumarDias(siguiente.from, -1) : null);
+    var enCurso = false;
+    if (from && !to && !despues && !hayEnCurso && from <= hoy) { to = hoy; enCurso = true; hayEnCurso = true; }
+    out[p] = (from && to && from <= to) ? { from: from, to: to, enCurso: enCurso, fromAuto: !r.from, toAuto: !r.to } : null;
+    finAnterior = enCurso ? null : to;
+  });
+  return out;
+}
 function periodRange(p) {
-  var r = PERIOD_DATES[p];
-  return (r && r.from && r.to) ? r : null;
+  return periodRangesEfectivos()[p] || null;
 }
 function fmtPeriodRange(r) {
   if (!r) return '';
@@ -5000,7 +5038,9 @@ function infRenderSelector() {
         '<span class="per-sep">a</span>' +
         '<input type="date" class="inf-input" id="perTo' + p + '" value="' + (r.to||'') + '" aria-label="Fin periodo ' + p + '"></div>';
     }).join('') + '</div>' +
-    '<div class="per-help">La asistencia de los informes, boletines e informe de grupo cuenta solo las clases entre estas fechas. Un periodo vacío cuenta toda la asistencia.</div>' +
+    '<div class="per-help" id="perEstado">' + infEstadoPeriodos() + '</div>' +
+    '<div class="per-help">La asistencia de los informes, boletines e informe de grupo cuenta solo las clases de cada periodo. Las fechas son opcionales: si no las tienes, el último día de cada periodo pulsa <b>🏁 Fin de periodo</b> y queda cerrado con la fecha de hoy; el siguiente empieza mañana.</div>' +
+    infBotonFinPeriodo() +
     '<button class="btn-inf-sec" style="width:100%" onclick="infGuardarFechas()">💾 Guardar fechas</button>' +
     '</div>' +
     '</div>';
@@ -5011,18 +5051,67 @@ function infActualizarNotaPeriodo() {
   var el = document.getElementById('infPerNote'), sel = document.getElementById('inf-per');
   if (!el || !sel) return;
   var r = periodRange(parseInt(sel.value));
-  el.textContent = r ? 'Asistencia del periodo: ' + fmtPeriodRange(r) : 'Este periodo no tiene fechas: se cuenta toda la asistencia.';
+  el.textContent = r ? 'Asistencia del periodo: ' + fmtPeriodRange(r) + (r.enCurso ? ' (en curso)' : '') : 'Este periodo no tiene fechas: se cuenta toda la asistencia.';
+}
+
+function infEstadoPeriodos() {
+  var ef = periodRangesEfectivos();
+  return PERIODS.map(function(p){
+    var r = ef[p];
+    var d = PERIOD_DATES[p] || {};
+    if (!r && d.from) return 'P' + p + ': empieza el ' + fmtPeriodRange({from:d.from,to:d.from}).split(' – ')[0];
+    if (!r) return 'P' + p + ': sin fechas';
+    return 'P' + p + ': ' + fmtPeriodRange(r) + (r.enCurso ? ' · en curso' : '');
+  }).join(' · ');
+}
+
+// El periodo que se puede cerrar hoy: el que está en curso
+function infPeriodoEnCurso() {
+  var ef = periodRangesEfectivos();
+  for (var i = 0; i < PERIODS.length; i++) { var r = ef[PERIODS[i]]; if (r && r.enCurso) return PERIODS[i]; }
+  return null;
+}
+function infBotonFinPeriodo() {
+  var p = infPeriodoEnCurso();
+  if (!p) return '';
+  return '<button class="btn-inf-sec rep" style="width:100%;margin-bottom:6px" onclick="infFinDePeriodo(' + p + ')">🏁 Fin del periodo ' + p + ' (hoy, ' + fmtPeriodRange({from:isoHoy(), to:isoHoy()}).split(' – ')[0] + ')</button>';
+}
+
+async function infFinDePeriodo(p) {
+  var r = periodRange(p);
+  if (!r || !r.enCurso) { toast('El periodo ' + p + ' no está en curso'); return; }
+  var hoy = isoHoy();
+  var i = PERIODS.indexOf(p), sig = PERIODS[i+1];
+  var msg = '¿Terminar hoy el periodo ' + p + '?\n\nSu asistencia quedará contada entre ' + fmtPeriodRange({from:r.from,to:hoy}) + '.' +
+    (sig ? '\nEl periodo ' + sig + ' empezará mañana.' : '');
+  if (!confirm(msg)) return;
+  var nuevo = JSON.parse(JSON.stringify(PERIOD_DATES || {}));
+  nuevo[p] = { from: r.from, to: hoy };
+  if (sig && !(nuevo[sig] && nuevo[sig].from)) {
+    nuevo[sig] = Object.assign({}, nuevo[sig] || {}, { from: isoSumarDias(hoy, 1) });
+  }
+  await infEnviarFechas(nuevo);
+  infRenderSelector();
 }
 
 async function infGuardarFechas() {
-  var nuevo = {};
+  var nuevo = {}, ultima = '';
   for (var p = 1; p <= 3; p++) {
     var f = document.getElementById('perFrom' + p).value, t = document.getElementById('perTo' + p).value;
-    if (!f && !t) continue;
-    if (!f || !t) { toast('Periodo ' + p + ': falta la fecha de ' + (f ? 'fin' : 'inicio')); return; }
-    if (f > t) { toast('Periodo ' + p + ': la fecha de inicio es posterior a la de fin'); return; }
-    nuevo[p] = { from: f, to: t };
+    if (f && t && f > t) { toast('Periodo ' + p + ': la fecha de inicio es posterior a la de fin'); return; }
+    if ((f && ultima && f <= ultima) || (t && ultima && t < ultima)) { toast('Periodo ' + p + ': sus fechas se cruzan con las del periodo anterior'); return; }
+    if (f || t) {
+      nuevo[p] = {};
+      if (f) nuevo[p].from = f;
+      if (t) nuevo[p].to = t;
+      ultima = t || f;
+    }
   }
+  await infEnviarFechas(nuevo);
+  var est = document.getElementById('perEstado'); if (est) est.textContent = infEstadoPeriodos();
+}
+
+async function infEnviarFechas(nuevo) {
   PERIOD_DATES = nuevo;
   try { localStorage.setItem('gqm_period_dates', JSON.stringify(nuevo)); } catch (e) {}
   infActualizarNotaPeriodo();
@@ -5092,7 +5181,7 @@ async function infBuildInformeData(stuId, period, obs) {
   // Asistencia: cargar historial si no está disponible
   var asistencia = null;
   if (attCache[activeCourse] && attCache[activeCourse].historialCargado) {
-    asistencia = infGetAsistencia(student.name, activeCourse, period);
+    asistencia = infGetAsistencia(student.name, activeCourse, period, student.id);
   } else {
     // Intentar cargar sincrónicamente
     try {
@@ -5110,7 +5199,7 @@ async function infBuildInformeData(stuId, period, obs) {
           if (clean) attCache[activeCourse].attendance[activeCourse + '_' + clean] = attFreshInf[rawDate];
         });
         attCache[activeCourse].historialCargado = true;
-        asistencia = infGetAsistencia(student.name, activeCourse, period);
+        asistencia = infGetAsistencia(student.name, activeCourse, period, student.id);
       }
     } catch(e) { /* sin asistencia */ }
   }
@@ -5124,7 +5213,7 @@ async function infBuildInformeData(stuId, period, obs) {
   };
 }
 
-function infGetAsistencia(nombre, course, period) {
+function infGetAsistencia(nombre, course, period, stuId) {
   // Si no hay historial cargado, intentar sincronizar en background para próxima vez
   var cache = attCache[course];
   if (!cache || !cache.attendance) return null;
@@ -5140,18 +5229,19 @@ function infGetAsistencia(nombre, course, period) {
       }
     }).catch(function(){});
   }
-  // Asistencia y Notas son dos Sheets independientes con IDs de estudiante
-  // propios (sin llave compartida), así que solo se puede enlazar por
-  // nombre. Si el curso tiene dos estudiantes con el mismo nombre, no hay
-  // forma confiable de saber a cuál pertenece cada registro de asistencia
-  // — mejor omitirla (boletín sin esos datos) que atribuirla al alumno
-  // equivocado.
-  var nombreNorm = nombre.trim().toLowerCase();
-  var matches = (cache.students||[]).filter(function(s){
-    return s.name.trim().toLowerCase() === nombreNorm;
-  });
-  if (matches.length !== 1) return null;
-  var student = matches[0];
+  // Desde 2027 Notas y Asistencia comparten la lista (mismo ID): se cruza
+  // por ID. Hasta 2026 eran dos listas con IDs propios y solo se puede
+  // enlazar por nombre; si el curso tiene dos estudiantes con el mismo
+  // nombre, mejor omitir la asistencia que atribuirla al alumno equivocado.
+  var student = stuId ? (cache.students||[]).find(function(s){ return s.id === stuId; }) : null;
+  if (!student) {
+    var nombreNorm = nombre.trim().toLowerCase();
+    var matches = (cache.students||[]).filter(function(s){
+      return s.name.trim().toLowerCase() === nombreNorm;
+    });
+    if (matches.length !== 1) return null;
+    student = matches[0];
+  }
   var total=0, asistidas=0, fallas=0, tardanzas=0, justificadas=0, evasiones=0;
   var rango = periodRange(period);
   Object.keys(cache.attendance).forEach(function(k) {
@@ -6367,7 +6457,7 @@ async function infGenerarGrupo() {
   var rows = d.students.map(function(s) {
     var definitiva = grdCalcEffective(s, actNames, grades, baseW, specials);
     var nivel = infNivel(definitiva);
-    var asis  = infGetAsistencia(s.name, course, period);
+    var asis  = infGetAsistencia(s.name, course, period, s.id);
     // El porcentaje solo se usa por dentro para resaltar la fila; el informe muestra conteos
     var pctAsis = (asis && asis.total > 0) ? Math.round((asis.asistidas/asis.total)*100) : null;
     return { name:s.name, code:s.code||'', definitiva:definitiva, nivel:nivel, pctAsis:pctAsis, asis:(asis && asis.total > 0) ? asis : null };
@@ -6521,7 +6611,7 @@ function infDatosAnioEstudiante(s, course) {
   var periodos = PERIODS.map(function(p, i){
     var d = grdCache[course] && grdCache[course][p];
     // Sin fechas no se puede saber qué clases son de este periodo
-    var asis = periodRange(p) ? infGetAsistencia(s.name, course, p) : null;
+    var asis = periodRange(p) ? infGetAsistencia(s.name, course, p, s.id) : null;
     var out = { p:p, calc:null, niv:null, efectiva:null, asis:asis, rango:periodRange(p) };
     if (!d || !d.grades) return out;
     var tieneNotas = Object.keys(d.grades).some(function(comp){
@@ -6548,7 +6638,7 @@ function infDatosAnioEstudiante(s, course) {
       ['total','asistidas','fallas','tardanzas','justificadas','evasiones'].forEach(function(k){ asisAnual[k] += x.asis[k]; });
     });
   } else {
-    asisAnual = infGetAsistencia(s.name, course, null);
+    asisAnual = infGetAsistencia(s.name, course, null, s.id);
   }
   return {
     student: s, course: course, periodos: periodos, final: final,

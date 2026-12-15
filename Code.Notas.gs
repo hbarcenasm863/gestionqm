@@ -33,6 +33,8 @@ const PASSWORD = PropertiesService.getScriptProperties().getProperty('PASSWORD')
 //   carpeta de Drive que el archivo de Notas. Lo crea el primer uso del año
 //   (Notas o Asistencia) con todas sus hojas; copia los cursos y colores del
 //   año anterior y empieza sin estudiantes. Los años anteriores no se tocan.
+// · En el libro del año hay UNA sola lista de estudiantes (hoja Estudiantes)
+//   para notas y asistencia: mismo ID y un código único por estudiante.
 // · Los tres proyectos encuentran el archivo por su nombre y guardan su ID en
 //   sus Propiedades del script (LIBRO_<año>).
 // · Propiedad opcional ANIO_ACTIVO (p. ej. 2026): obliga a seguir usando ese
@@ -52,11 +54,31 @@ const HOJAS_LIBRO_ANUAL = {
   'Config':      ['Curso','PeriodoActivo','Color','Activo'],
   'Pesos':       ['Curso','Periodo','PesoAct','PesoAuto','PesoCoeval','PesoFinal'],
   'Log':         ['Fecha','Accion','Curso','Detalle'],
-  // Asistencia (con su propia lista, como hasta ahora)
-  'Asist_Estudiantes': ['Curso','ID','Nombre','Activo'],
+  // Asistencia: usa la misma lista Estudiantes (mismo ID y código por estudiante)
   'Asistencia':        ['Curso','Fecha','EstudianteID','Estado'],
   'Asist_Log':         ['Fecha','Accion','Curso','Detalle']
 };
+
+// ── Código único del estudiante (como en HBMol) ──
+// 6 caracteres sin letras que se confunden (0/O, 1/I/L), únicos en el libro y
+// sin el curso ni un consecutivo, para que no se puedan adivinar en el portal.
+// Se asigna solo cuando el docente no escribe uno.
+const ALFABETO_CODIGO_QM = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+function codigoUnicoQM_(usados) {
+  for (let intento = 0; intento < 200; intento++) {
+    const hex = Utilities.getUuid().replace(/-/g, '');
+    let c = '';
+    for (let i = 0; i < hex.length && c.length < 6; i += 2) {
+      const b = parseInt(hex.substr(i, 2), 16);
+      if (b < 248) c += ALFABETO_CODIGO_QM.charAt(b % 31);   // 248 = 8 × 31: sin sesgo
+    }
+    if (c.length === 6 && !usados.has(c.toLowerCase())) { usados.add(c.toLowerCase()); return c; }
+  }
+  throw new Error('No se pudo generar un código único');
+}
+function claveNombreQM_(n) {
+  return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
 
 function anioLibro_() {
   const forzado = Number(PropertiesService.getScriptProperties().getProperty('ANIO_ACTIVO') || 0);
@@ -414,12 +436,19 @@ function doGet(e) {
 
 // ════════════════════════════════════════════════════════════════
 // FECHAS DE LOS PERIODOS ACADÉMICOS
-// Se guardan en Propiedades del script (clave PERIOD_DATES) como
-// { "1": {"from":"2026-01-26","to":"2026-04-10"}, "3": {...} }.
-// Los informes las usan para contar solo la asistencia del periodo.
+// Se guardan en Propiedades del script como
+// { "1": {"from":"2027-01-26","to":"2027-04-10"}, "2": {"from":"2027-04-20"} }.
+// Las dos fechas son opcionales: el inicio que falta es el día siguiente al
+// fin del periodo anterior (o el 1 de enero) y el fin que falta es la víspera
+// del inicio del siguiente. Así basta con pulsar «Fin de periodo» en la app
+// el último día de cada periodo. Desde 2027 se guardan por año.
 // ════════════════════════════════════════════════════════════════
+function clavePeriodDates_() {
+  return usaLibroUnico_() ? 'PERIOD_DATES_' + anioLibro_() : 'PERIOD_DATES';
+}
+
 function getPeriodDates() {
-  const raw = PropertiesService.getScriptProperties().getProperty('PERIOD_DATES');
+  const raw = PropertiesService.getScriptProperties().getProperty(clavePeriodDates_());
   if (!raw) return {};
   try { return JSON.parse(raw); } catch (e) { return {}; }
 }
@@ -427,15 +456,22 @@ function getPeriodDates() {
 function savePeriodDates(dates) {
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   const clean = {};
+  let ultima = '';
   PERIODS.forEach(p => {
-    const d = dates && dates[p];
-    if (!d || !d.from || !d.to) return;
-    if (!ISO.test(d.from) || !ISO.test(d.to) || d.from > d.to) {
-      throw new Error('Fechas inválidas en el periodo ' + p);
-    }
-    clean[p] = { from: d.from, to: d.to };
+    const d = (dates && dates[p]) || {};
+    const r = {};
+    ['from', 'to'].forEach(k => {
+      if (!d[k]) return;
+      if (!ISO.test(d[k])) throw new Error('Fecha inválida en el periodo ' + p);
+      // Cada fecha debe ser posterior a las anteriores (periodos en orden y sin cruzarse)
+      if (ultima && (d[k] < ultima || (k === 'from' && d[k] === ultima))) {
+        throw new Error('Las fechas del periodo ' + p + ' se cruzan con las anteriores');
+      }
+      r[k] = d[k]; ultima = d[k];
+    });
+    if (r.from || r.to) clean[p] = r;
   });
-  PropertiesService.getScriptProperties().setProperty('PERIOD_DATES', JSON.stringify(clean));
+  PropertiesService.getScriptProperties().setProperty(clavePeriodDates_(), JSON.stringify(clean));
   return { ok: true, dates: clean };
 }
 
@@ -575,11 +611,24 @@ function addStudent(course, name, code) {
       const dup = rows.find(r => r[4]==true && r[3].toString().trim().toLowerCase()==code.toString().trim().toLowerCase());
       if (dup) return { ok:false, error:'duplicate_code', existing: dup[2] };
     }
+    const { rows } = sheetRows(SH_STUDENTS);
+    // Lista única (libro del año): si ya está en el curso (pudo cargarse desde
+    // Asistencia), no se repite; se le asigna código si no tenía.
+    if (usaLibroUnico_()) {
+      const iYa = rows.findIndex(r => String(r[0]).trim() === String(course).trim() && r[4] == true && claveNombreQM_(r[2]) === claveNombreQM_(name));
+      if (iYa >= 0) {
+        let c = String(rows[iYa][3] || '').trim();
+        if (!c) { c = (code || '').trim() || codigoUnicoQM_(new Set(rows.filter(r => r[3]).map(r => String(r[3]).trim().toLowerCase()))); sh.getRange(iYa + 2, 4).setValue(c); _invalidate(SH_STUDENTS); }
+        return { ok:true, id: rows[iYa][1], name: rows[iYa][2], code: c, existente: true };
+      }
+    }
+    // Código único automático si el docente no escribe uno
+    const codigo = (code||'').trim() || codigoUnicoQM_(new Set(rows.filter(r => r[3]).map(r => String(r[3]).trim().toLowerCase())));
     const id = uid();
-    sh.appendRow([course, id, name, (code||'').trim(), true]);
+    sh.appendRow([course, id, name, codigo, true]);
     _invalidate(SH_STUDENTS);
-    writeLog('addStudent', course, name + (code?' · código ' + code:''));
-    return { ok:true, id, name, code:(code||'').trim() };
+    writeLog('addStudent', course, name + ' · código ' + codigo);
+    return { ok:true, id, name, code:codigo };
   } finally {
     lock.releaseLock();
   }
@@ -592,14 +641,19 @@ function addStudents(course, students) {
     const sh = getSS().getSheetByName(SH_STUDENTS);
     const { rows } = sheetRows(SH_STUDENTS);
     const existingCodes = new Set(rows.filter(r=>r[4]==true&&r[3]).map(r=>r[3].toString().trim().toLowerCase()));
+    const todosCodigos = new Set(rows.filter(r=>r[3]).map(r=>r[3].toString().trim().toLowerCase()));
+    const enCurso = new Set(rows.filter(r=>String(r[0]).trim()===String(course).trim()&&r[4]==true).map(r=>claveNombreQM_(r[2])));
     const added=[], skipped=[];
     students.forEach(s => {
-      const name=cleanName(s.name), code=(s.code||'').trim();
+      const name=cleanName(s.name);
+      let code=(s.code||'').trim();
       if (!name) return;
       if (code && existingCodes.has(code.toLowerCase())) { skipped.push(name+' (código duplicado)'); return; }
+      if (usaLibroUnico_() && enCurso.has(claveNombreQM_(name))) { skipped.push(name+' (ya está en el curso)'); return; }
+      if (!code) code = codigoUnicoQM_(todosCodigos);       // código único automático
       const id=uid();
       sh.appendRow([course, id, name, code, true]);
-      if (code) existingCodes.add(code.toLowerCase());
+      existingCodes.add(code.toLowerCase()); todosCodigos.add(code.toLowerCase()); enCurso.add(claveNombreQM_(name));
       added.push({ id, name, code });
       Utilities.sleep(5);
     });
@@ -637,7 +691,8 @@ function updateStudent(course, studentId, name, code) {
     const { sh, rows } = sheetRows(SH_STUDENTS);
     for (let i=0;i<rows.length;i++) {
       if (rows[i][0]==course&&rows[i][1]==studentId) {
-        sh.getRange(i+2,3,1,2).setValues([[name,(code||'').trim()]]);
+        // Si el código se deja vacío se conserva el que tenía (cada estudiante tiene uno único)
+        sh.getRange(i+2,3,1,2).setValues([[name,(code||'').trim() || String(rows[i][3]||'')]]);
         _invalidate(SH_STUDENTS);
         writeLog('updateStudent', course, 'Estudiante actualizado: ' + name);
         return { ok:true };

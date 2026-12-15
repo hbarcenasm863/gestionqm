@@ -33,6 +33,8 @@ const PASSWORD_ATT = PropertiesService.getScriptProperties().getProperty('PASSWO
 //   carpeta de Drive que el archivo de Notas. Lo crea el primer uso del año
 //   (Notas o Asistencia) con todas sus hojas; copia los cursos y colores del
 //   año anterior y empieza sin estudiantes. Los años anteriores no se tocan.
+// · En el libro del año hay UNA sola lista de estudiantes (hoja Estudiantes)
+//   para notas y asistencia: mismo ID y un código único por estudiante.
 // · Los tres proyectos encuentran el archivo por su nombre y guardan su ID en
 //   sus Propiedades del script (LIBRO_<año>).
 // · Propiedad opcional ANIO_ACTIVO (p. ej. 2026): obliga a seguir usando ese
@@ -52,11 +54,31 @@ const HOJAS_LIBRO_ANUAL = {
   'Config':      ['Curso','PeriodoActivo','Color','Activo'],
   'Pesos':       ['Curso','Periodo','PesoAct','PesoAuto','PesoCoeval','PesoFinal'],
   'Log':         ['Fecha','Accion','Curso','Detalle'],
-  // Asistencia (con su propia lista, como hasta ahora)
-  'Asist_Estudiantes': ['Curso','ID','Nombre','Activo'],
+  // Asistencia: usa la misma lista Estudiantes (mismo ID y código por estudiante)
   'Asistencia':        ['Curso','Fecha','EstudianteID','Estado'],
   'Asist_Log':         ['Fecha','Accion','Curso','Detalle']
 };
+
+// ── Código único del estudiante (como en HBMol) ──
+// 6 caracteres sin letras que se confunden (0/O, 1/I/L), únicos en el libro y
+// sin el curso ni un consecutivo, para que no se puedan adivinar en el portal.
+// Se asigna solo cuando el docente no escribe uno.
+const ALFABETO_CODIGO_QM = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+function codigoUnicoQM_(usados) {
+  for (let intento = 0; intento < 200; intento++) {
+    const hex = Utilities.getUuid().replace(/-/g, '');
+    let c = '';
+    for (let i = 0; i < hex.length && c.length < 6; i += 2) {
+      const b = parseInt(hex.substr(i, 2), 16);
+      if (b < 248) c += ALFABETO_CODIGO_QM.charAt(b % 31);   // 248 = 8 × 31: sin sesgo
+    }
+    if (c.length === 6 && !usados.has(c.toLowerCase())) { usados.add(c.toLowerCase()); return c; }
+  }
+  throw new Error('No se pudo generar un código único');
+}
+function claveNombreQM_(n) {
+  return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
 
 function anioLibro_() {
   const forzado = Number(PropertiesService.getScriptProperties().getProperty('ANIO_ACTIVO') || 0);
@@ -129,9 +151,11 @@ function getSS_ATT() {
   return _ssAtt;
 }
 
-// En el libro único del año, las hojas de asistencia llevan el prefijo Asist_
-// para no chocar con las de Notas (que también tiene Estudiantes y Log).
-const SH_ATT_STUDENTS   = usaLibroUnico_() ? 'Asist_Estudiantes' : 'Estudiantes';  // Curso | ID | Nombre | Activo
+// En el libro único del año, Asistencia usa la misma lista Estudiantes de Notas
+// (Curso | ID | Nombre | Código | Activo) y su Log se llama Asist_Log.
+const LISTA_UNICA       = usaLibroUnico_();
+const SH_ATT_STUDENTS   = 'Estudiantes';                                           // Curso | ID | Nombre | [Código] | Activo
+const COL_ACTIVO        = LISTA_UNICA ? 4 : 3;                                     // índice de la columna Activo
 const SH_ATT_ATTENDANCE = 'Asistencia';                                            // Curso | Fecha | EstudianteID | Estado
 const SH_ATT_LOG        = usaLibroUnico_() ? 'Asist_Log' : 'Log';                  // Fecha | Accion | Curso | Detalle
 
@@ -303,30 +327,53 @@ function getStudents(course) {
   const { rows } = sheetRows(SH_ATT_STUDENTS);
   const courseStr = String(course).trim();
   return rows
-    .filter(r => String(r[0]).trim() === courseStr && r[3] == true && cleanName(r[2]))
-    .map(r => ({ id: r[1], name: cleanName(r[2]) }));
+    .filter(r => String(r[0]).trim() === courseStr && r[COL_ACTIVO] == true && cleanName(r[2]))
+    .map(r => LISTA_UNICA ? { id: r[1], name: cleanName(r[2]), code: String(r[3] || '') } : { id: r[1], name: cleanName(r[2]) });
 }
+
+// Lista única: no se repite un estudiante que ya está en el curso (pudo cargarse
+// desde Notas) y cada nuevo recibe su código único.
+function filaNuevaEstudiante_(course, name, existentes, usados) {
+  if (!LISTA_UNICA) return { fila: [course, uid(), name, true] };
+  const ya = existentes.find(r => String(r[0]).trim() === String(course).trim() && r[4] == true && claveNombreQM_(r[2]) === claveNombreQM_(name));
+  if (ya) return { existente: { id: ya[1], name: cleanName(ya[2]), code: String(ya[3] || '') } };
+  return { fila: [course, uid(), name, codigoUnicoQM_(usados), true] };
+}
+function codigosUsados_(rows) { return new Set(rows.filter(r => r[3]).map(r => String(r[3]).trim().toLowerCase())); }
 
 function addStudent(course, name) {
   name = cleanName(name);
   if (!name) return { ok: false, error: 'Nombre vacío' };
-  const sh = getSS_ATT().getSheetByName(SH_ATT_STUDENTS);
-  const id = uid();
-  sh.appendRow([course, id, name, true]);
-  writeLog('addStudent', course, name);
-  return { ok: true, id, name };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = getSS_ATT().getSheetByName(SH_ATT_STUDENTS);
+    const rows = sh.getDataRange().getValues().slice(1);
+    const n = filaNuevaEstudiante_(course, name, rows, codigosUsados_(rows));
+    if (n.existente) return { ok: true, id: n.existente.id, name: n.existente.name, existente: true };
+    sh.appendRow(n.fila);
+    writeLog('addStudent', course, name);
+    return { ok: true, id: n.fila[1], name };
+  } finally { lock.releaseLock(); }
 }
 
 function addStudents(course, names) {
-  const sh = getSS_ATT().getSheetByName(SH_ATT_STUDENTS);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
   const added = [];
-  names.forEach(name => {
-    name = cleanName(name); if (!name) return;
-    const id = uid();
-    sh.appendRow([course, id, name, true]);
-    added.push({ id, name });
-    Utilities.sleep(5);
-  });
+  try {
+    const sh = getSS_ATT().getSheetByName(SH_ATT_STUDENTS);
+    const rows = sh.getDataRange().getValues().slice(1);
+    const usados = codigosUsados_(rows);
+    names.forEach(name => {
+      name = cleanName(name); if (!name) return;
+      const n = filaNuevaEstudiante_(course, name, rows, usados);
+      if (n.existente) return;
+      sh.appendRow(n.fila); rows.push(n.fila);
+      added.push({ id: n.fila[1], name });
+      Utilities.sleep(5);
+    });
+  } finally { lock.releaseLock(); }
   writeLog('addStudents', course, added.length + ' estudiante(s) importado(s)');
   return { ok: true, added };
 }
@@ -335,7 +382,7 @@ function removeStudent(course, studentId) {
   const { sh, rows } = sheetRows(SH_ATT_STUDENTS);
   for (let i = 0; i < rows.length; i++) {
     if (rows[i][0] == course && rows[i][1] == studentId) {
-      sh.getRange(i+2, 4).setValue(false);
+      sh.getRange(i+2, COL_ACTIVO + 1).setValue(false);
       writeLog('removeStudent', course, 'Estudiante ' + rows[i][2] + ' retirado');
       return { ok: true };
     }
