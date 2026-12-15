@@ -25,6 +25,58 @@ const _SH_SP      = 'Especiales';
 const _SH_CFG     = 'Config';
 const _SH_WEIGHTS = 'Pesos';
 
+// Libro de Asistencia (el mismo de Code.Asistencia.gs), para mostrar el conteo
+// de asistencia del estudiante. Las dos hojas tienen listas de estudiantes
+// separadas, así que se cruza por nombre dentro del curso.
+const SPREADSHEET_ID_ATT_QRY = '1_unsXdtPoe3_lqXlV3X3U4VbS9os5_hQMhntIumk-CQ';
+
+// Protección del portal (igual que en HBMol): 30 códigos fallidos en 10 minutos
+// bloquean el portal 10 minutos. Un código inexistente y el portal bloqueado
+// responden igual, para que nadie pueda saber cuándo acertó.
+const CONS_MAX_FALLOS = 30;
+const CONS_VENTANA_S  = 600;
+const CONS_BLOQUEO_S  = 600;
+
+// Nombre abreviado: el portal no muestra el nombre completo del estudiante.
+function _nombreAbreviado(nombre) {
+  const n = String(nombre || '').replace(/\s+/g, ' ').trim();
+  if (n.indexOf(',') >= 0) {                       // "APELLIDOS, Nombres"
+    const partes = n.split(',');
+    const ap = partes[0].trim();
+    return partes[1].trim() + (ap ? ' ' + ap.charAt(0).toUpperCase() + '.' : '');
+  }
+  const p = n.split(' ');
+  return p.length > 1 ? p[0] + ' ' + p[p.length - 1].charAt(0).toUpperCase() + '.' : n;
+}
+
+function _claveNombre(n) {
+  return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+// Conteo de asistencia del año: asistencias, inasistencias, retardos,
+// evasiones y justificadas. null si no se puede cruzar el nombre con seguridad.
+function _asistenciaDelAnio(curso, nombre) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID_ATT_QRY);
+    const stuSh = ss.getSheetByName('Estudiantes'), attSh = ss.getSheetByName('Asistencia');
+    if (!stuSh || !attSh) return null;
+    const clave = _claveNombre(nombre);
+    const coinciden = stuSh.getDataRange().getValues().slice(1)
+      .filter(r => String(r[0]).trim() === curso && r[3] == true && _claveNombre(r[2]) === clave);
+    if (coinciden.length !== 1) return null;   // sin cruce seguro, mejor no mostrar
+    const id = String(coinciden[0][1]);
+    const c = { clases: 0, asistencias: 0, inasistencias: 0, retardos: 0, evasiones: 0, justificadas: 0 };
+    attSh.getDataRange().getValues().slice(1).forEach(r => {
+      if (String(r[0]).trim() !== curso || String(r[2]) !== id || !r[3]) return;
+      c.clases++;
+      const e = String(r[3]);
+      if (e === 'P') c.asistencias++; else if (e === 'A') c.inasistencias++;
+      else if (e === 'T') c.retardos++; else if (e === 'E') c.evasiones++; else if (e === 'J') c.justificadas++;
+    });
+    return c;
+  } catch (e) { return null; }
+}
+
 function doGet(e) {
   return HtmlService
     .createHtmlOutput(buildHTML())
@@ -98,7 +150,19 @@ function _calcPesos(specials, baseW) {
 
 function consultarEstudiante(code) {
   if (!code || !code.toString().trim()) return { error: 'empty' };
-  code = code.toString().trim();
+  code = code.toString().replace(/\s+/g, '');
+  const cache = CacheService.getScriptCache();
+  if (cache.get('cons_bloqueo')) return { error: 'notfound' };
+  const r = _consultarEstudiante(code);
+  if (r && r.error === 'notfound') {
+    const fallos = Number(cache.get('cons_fallos') || 0) + 1;
+    if (fallos >= CONS_MAX_FALLOS) { cache.put('cons_bloqueo', '1', CONS_BLOQUEO_S); cache.remove('cons_fallos'); }
+    else cache.put('cons_fallos', String(fallos), CONS_VENTANA_S);
+  }
+  return r;
+}
+
+function _consultarEstudiante(code) {
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID_QRY);
 
@@ -231,7 +295,8 @@ function consultarEstudiante(code) {
     ? notaUnDecimalC_(definitivasAno.reduce((a,b)=>a+b,0) / definitivasAno.length)
     : null;
 
-  return { ok:true, nombre, course:curso, activePeriod, code, periodos:periodosData, definitivaAnual };
+  return { ok:true, nombre:_nombreAbreviado(nombre), course:curso, activePeriod, code, periodos:periodosData, definitivaAnual,
+           asistencia:_asistenciaDelAnio(curso, nombre) };
 }
 
 
@@ -520,7 +585,7 @@ function buscar(){
       if(d.error){
         document.getElementById('resultado').innerHTML = '';
         const msgs = {
-          notfound: 'Código no encontrado. Verifica el número o consulta con tu docente.',
+          notfound: 'Código no encontrado. Verifícalo; si estás seguro de que es correcto, intenta de nuevo en unos minutos o consulta con tu docente.',
           empty: 'Ingresa tu código.',
           config: 'Error de configuración. Contacta al docente.'
         };
@@ -571,6 +636,7 @@ function render(d){
     +'<div class="found-label">✅ Resultados encontrados</div>'
     +'<div class="student-name">'+esc(nombre)+'</div>'
     +'<div class="student-meta">Código: <strong>'+esc(code)+'</strong> · Curso: <strong>'+esc(curso)+'</strong></div>'
+    +asisHtml(d.asistencia)
     +'</div>'
     +'<div class="course-block">'
     +tabsHtml
@@ -578,6 +644,19 @@ function render(d){
     +'</div></div>';
 
   showPer(activePeriod);
+}
+
+// Asistencia del año en números (sin porcentajes), como en los informes.
+function asisHtml(a){
+  if(!a||!a.clases) return '';
+  const it=(n,l,c)=>'<div style="flex:1;min-width:86px;border:1px solid #e2e8f0;border-radius:8px;padding:6px;text-align:center">'
+    +'<div style="font-size:1.1rem;font-weight:700;color:'+c+'">'+n+'</div>'
+    +'<div style="font-size:.62rem;color:#6b7a8d;text-transform:uppercase;letter-spacing:.4px">'+l+'</div></div>';
+  return '<div style="margin-top:10px;font-size:.68rem;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#1a6b5a">Asistencia del año</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
+    +it(a.asistencias,'Asistencias','#166534')+it(a.inasistencias,'Inasistencias','#991b1b')
+    +it(a.retardos,'Retardos','#c2410c')+it(a.evasiones,'Evasiones','#0e7490')+it(a.justificadas,'Justificadas','#6d28d9')
+    +'</div>';
 }
 
 function showPer(period){
