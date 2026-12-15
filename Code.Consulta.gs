@@ -20,6 +20,8 @@
 //   carpeta de Drive que el archivo de Notas. Lo crea el primer uso del año
 //   (Notas o Asistencia) con todas sus hojas; copia los cursos y colores del
 //   año anterior y empieza sin estudiantes. Los años anteriores no se tocan.
+// · En el libro del año hay UNA sola lista de estudiantes (hoja Estudiantes)
+//   para notas y asistencia: mismo ID y un código único por estudiante.
 // · Los tres proyectos encuentran el archivo por su nombre y guardan su ID en
 //   sus Propiedades del script (LIBRO_<año>).
 // · Propiedad opcional ANIO_ACTIVO (p. ej. 2026): obliga a seguir usando ese
@@ -39,11 +41,31 @@ const HOJAS_LIBRO_ANUAL = {
   'Config':      ['Curso','PeriodoActivo','Color','Activo'],
   'Pesos':       ['Curso','Periodo','PesoAct','PesoAuto','PesoCoeval','PesoFinal'],
   'Log':         ['Fecha','Accion','Curso','Detalle'],
-  // Asistencia (con su propia lista, como hasta ahora)
-  'Asist_Estudiantes': ['Curso','ID','Nombre','Activo'],
+  // Asistencia: usa la misma lista Estudiantes (mismo ID y código por estudiante)
   'Asistencia':        ['Curso','Fecha','EstudianteID','Estado'],
   'Asist_Log':         ['Fecha','Accion','Curso','Detalle']
 };
+
+// ── Código único del estudiante (como en HBMol) ──
+// 6 caracteres sin letras que se confunden (0/O, 1/I/L), únicos en el libro y
+// sin el curso ni un consecutivo, para que no se puedan adivinar en el portal.
+// Se asigna solo cuando el docente no escribe uno.
+const ALFABETO_CODIGO_QM = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+function codigoUnicoQM_(usados) {
+  for (let intento = 0; intento < 200; intento++) {
+    const hex = Utilities.getUuid().replace(/-/g, '');
+    let c = '';
+    for (let i = 0; i < hex.length && c.length < 6; i += 2) {
+      const b = parseInt(hex.substr(i, 2), 16);
+      if (b < 248) c += ALFABETO_CODIGO_QM.charAt(b % 31);   // 248 = 8 × 31: sin sesgo
+    }
+    if (c.length === 6 && !usados.has(c.toLowerCase())) { usados.add(c.toLowerCase()); return c; }
+  }
+  throw new Error('No se pudo generar un código único');
+}
+function claveNombreQM_(n) {
+  return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
 
 function anioLibro_() {
   const forzado = Number(PropertiesService.getScriptProperties().getProperty('ANIO_ACTIVO') || 0);
@@ -127,9 +149,9 @@ const _SH_SP      = 'Especiales';
 const _SH_CFG     = 'Config';
 const _SH_WEIGHTS = 'Pesos';
 
-// Asistencia: hasta 2026 en su propio libro; desde 2027 en el libro único del
-// año (hojas Asist_Estudiantes y Asistencia). Las listas de estudiantes de
-// Notas y Asistencia son distintas, así que se cruza por nombre dentro del curso.
+// Asistencia: hasta 2026 en su propio libro, con su propia lista (se cruza por
+// nombre); desde 2027 en el libro único del año, con la misma lista y el mismo
+// ID de Notas.
 
 // Protección del portal (igual que en HBMol): 30 códigos fallidos en 10 minutos
 // bloquean el portal 10 minutos. Un código inexistente y el portal bloqueado
@@ -156,19 +178,27 @@ function _claveNombre(n) {
 
 // Conteo de asistencia del año: asistencias, inasistencias, retardos,
 // evasiones y justificadas. null si no se puede cruzar el nombre con seguridad.
-function _asistenciaDelAnio(curso, nombre) {
+function _asistenciaDelAnio(curso, nombre, studentId) {
   try {
     const unico = usaLibroUnico_();
     const idLibro = unico ? idLibroAnio_(anioLibro_(), false) : ID_ASISTENCIA_HASTA_2026;
     if (!idLibro) return null;
     const ss = SpreadsheetApp.openById(idLibro);
-    const stuSh = ss.getSheetByName(unico ? 'Asist_Estudiantes' : 'Estudiantes'), attSh = ss.getSheetByName('Asistencia');
-    if (!stuSh || !attSh) return null;
-    const clave = _claveNombre(nombre);
-    const coinciden = stuSh.getDataRange().getValues().slice(1)
-      .filter(r => String(r[0]).trim() === curso && r[3] == true && _claveNombre(r[2]) === clave);
-    if (coinciden.length !== 1) return null;   // sin cruce seguro, mejor no mostrar
-    const id = String(coinciden[0][1]);
+    const attSh = ss.getSheetByName('Asistencia');
+    if (!attSh) return null;
+    let id;
+    if (unico) {
+      id = String(studentId);          // lista única: el mismo ID de Notas
+    } else {
+      // Hasta 2026 Asistencia tiene su propia lista: se cruza por nombre dentro del curso.
+      const stuSh = ss.getSheetByName('Estudiantes');
+      if (!stuSh) return null;
+      const clave = _claveNombre(nombre);
+      const coinciden = stuSh.getDataRange().getValues().slice(1)
+        .filter(r => String(r[0]).trim() === curso && r[3] == true && _claveNombre(r[2]) === clave);
+      if (coinciden.length !== 1) return null;   // sin cruce seguro, mejor no mostrar
+      id = String(coinciden[0][1]);
+    }
     const c = { clases: 0, asistencias: 0, inasistencias: 0, retardos: 0, evasiones: 0, justificadas: 0 };
     attSh.getDataRange().getValues().slice(1).forEach(r => {
       if (String(r[0]).trim() !== curso || String(r[2]) !== id || !r[3]) return;
@@ -401,7 +431,7 @@ function _consultarEstudiante(code) {
     : null;
 
   return { ok:true, nombre:_nombreAbreviado(nombre), course:curso, activePeriod, code, periodos:periodosData, definitivaAnual,
-           asistencia:_asistenciaDelAnio(curso, nombre) };
+           asistencia:_asistenciaDelAnio(curso, nombre, studentId) };
 }
 
 

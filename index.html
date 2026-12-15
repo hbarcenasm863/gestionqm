@@ -5092,7 +5092,7 @@ async function infBuildInformeData(stuId, period, obs) {
   // Asistencia: cargar historial si no está disponible
   var asistencia = null;
   if (attCache[activeCourse] && attCache[activeCourse].historialCargado) {
-    asistencia = infGetAsistencia(student.name, activeCourse, period);
+    asistencia = infGetAsistencia(student.name, activeCourse, period, student.id);
   } else {
     // Intentar cargar sincrónicamente
     try {
@@ -5110,7 +5110,7 @@ async function infBuildInformeData(stuId, period, obs) {
           if (clean) attCache[activeCourse].attendance[activeCourse + '_' + clean] = attFreshInf[rawDate];
         });
         attCache[activeCourse].historialCargado = true;
-        asistencia = infGetAsistencia(student.name, activeCourse, period);
+        asistencia = infGetAsistencia(student.name, activeCourse, period, student.id);
       }
     } catch(e) { /* sin asistencia */ }
   }
@@ -5124,7 +5124,7 @@ async function infBuildInformeData(stuId, period, obs) {
   };
 }
 
-function infGetAsistencia(nombre, course, period) {
+function infGetAsistencia(nombre, course, period, stuId) {
   // Si no hay historial cargado, intentar sincronizar en background para próxima vez
   var cache = attCache[course];
   if (!cache || !cache.attendance) return null;
@@ -5140,18 +5140,19 @@ function infGetAsistencia(nombre, course, period) {
       }
     }).catch(function(){});
   }
-  // Asistencia y Notas son dos Sheets independientes con IDs de estudiante
-  // propios (sin llave compartida), así que solo se puede enlazar por
-  // nombre. Si el curso tiene dos estudiantes con el mismo nombre, no hay
-  // forma confiable de saber a cuál pertenece cada registro de asistencia
-  // — mejor omitirla (boletín sin esos datos) que atribuirla al alumno
-  // equivocado.
-  var nombreNorm = nombre.trim().toLowerCase();
-  var matches = (cache.students||[]).filter(function(s){
-    return s.name.trim().toLowerCase() === nombreNorm;
-  });
-  if (matches.length !== 1) return null;
-  var student = matches[0];
+  // Desde 2027 Notas y Asistencia comparten la lista (mismo ID): se cruza
+  // por ID. Hasta 2026 eran dos listas con IDs propios y solo se puede
+  // enlazar por nombre; si el curso tiene dos estudiantes con el mismo
+  // nombre, mejor omitir la asistencia que atribuirla al alumno equivocado.
+  var student = stuId ? (cache.students||[]).find(function(s){ return s.id === stuId; }) : null;
+  if (!student) {
+    var nombreNorm = nombre.trim().toLowerCase();
+    var matches = (cache.students||[]).filter(function(s){
+      return s.name.trim().toLowerCase() === nombreNorm;
+    });
+    if (matches.length !== 1) return null;
+    student = matches[0];
+  }
   var total=0, asistidas=0, fallas=0, tardanzas=0, justificadas=0, evasiones=0;
   var rango = periodRange(period);
   Object.keys(cache.attendance).forEach(function(k) {
@@ -6367,7 +6368,7 @@ async function infGenerarGrupo() {
   var rows = d.students.map(function(s) {
     var definitiva = grdCalcEffective(s, actNames, grades, baseW, specials);
     var nivel = infNivel(definitiva);
-    var asis  = infGetAsistencia(s.name, course, period);
+    var asis  = infGetAsistencia(s.name, course, period, s.id);
     // El porcentaje solo se usa por dentro para resaltar la fila; el informe muestra conteos
     var pctAsis = (asis && asis.total > 0) ? Math.round((asis.asistidas/asis.total)*100) : null;
     return { name:s.name, code:s.code||'', definitiva:definitiva, nivel:nivel, pctAsis:pctAsis, asis:(asis && asis.total > 0) ? asis : null };
@@ -6521,7 +6522,7 @@ function infDatosAnioEstudiante(s, course) {
   var periodos = PERIODS.map(function(p, i){
     var d = grdCache[course] && grdCache[course][p];
     // Sin fechas no se puede saber qué clases son de este periodo
-    var asis = periodRange(p) ? infGetAsistencia(s.name, course, p) : null;
+    var asis = periodRange(p) ? infGetAsistencia(s.name, course, p, s.id) : null;
     var out = { p:p, calc:null, niv:null, efectiva:null, asis:asis, rango:periodRange(p) };
     if (!d || !d.grades) return out;
     var tieneNotas = Object.keys(d.grades).some(function(comp){
@@ -6548,7 +6549,7 @@ function infDatosAnioEstudiante(s, course) {
       ['total','asistidas','fallas','tardanzas','justificadas','evasiones'].forEach(function(k){ asisAnual[k] += x.asis[k]; });
     });
   } else {
-    asisAnual = infGetAsistencia(s.name, course, null);
+    asisAnual = infGetAsistencia(s.name, course, null, s.id);
   }
   return {
     student: s, course: course, periodos: periodos, final: final,
